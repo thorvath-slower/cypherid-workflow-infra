@@ -92,10 +92,26 @@ resource "aws_launch_template" "alignment_launch_template_spot" {
 }
 
 locals {
+  # Instance-type coverage for the minimap2/diamond memory-escalation ladder (SMP-1870).
+  # The alignment OOM ladder (SMP-1869) now escalates a chunk up to the 384 GiB (392960 MiB) and
+  # 512 GiB (524032 MiB) reservation tiers. AWS Batch can only place an escalated chunk on an
+  # instance whose ECS-registerable memory meets that reservation, so the r-family SPOT-1/EC2-1
+  # pools must carry instances large enough for those top tiers -- otherwise a 384/512 GiB chunk
+  # sits RUNNABLE forever because no instance in the compute environment can host it. The 512 GiB
+  # tier previously resolved to only the two 768 GiB r5d.24xlarge/r5dn.24xlarge types (thin against
+  # spot capacity/quota), and the 384 GiB tier only to the 512 GiB r5d.16xlarge/r5dn.16xlarge types.
+  # Add the newer-generation NVMe-backed r6id sizes so each top tier has diverse, headroomed
+  # capacity: r6id.16xlarge (512 GiB) for the 384 GiB tier and r6id.24xlarge (768 GiB) for the
+  # 512 GiB tier. r6id keeps the local instance-store NVMe the spot user_data RAIDs for scratch
+  # (the "d" suffix), matching the existing r5d/r5dn instances, and reuses the 96 vCPU / 64 vCPU
+  # sizes already in the pools so no new spot vCPU quota class is introduced. The general-purpose
+  # m5d SPOT-2 pool stays a small-tier diversification pool (m-family tops out at 384 GiB and cannot
+  # reach the 512 GiB tier by construction). Defined once in the shared module, so the coverage
+  # mirrors across every environment per env-parity doctrine.
   compute_environment_types = {
     "SPOT-1" : {
       "provisioning_model" : "SPOT",
-      "instance_type" : ["r5d.12xlarge", "r5d.16xlarge", "r5d.24xlarge", "r5dn.12xlarge", "r5dn.16xlarge", "r5dn.24xlarge"],
+      "instance_type" : ["r5d.12xlarge", "r5d.16xlarge", "r5d.24xlarge", "r5dn.12xlarge", "r5dn.16xlarge", "r5dn.24xlarge", "r6id.16xlarge", "r6id.24xlarge"],
     },
     "SPOT-2" : {
       "provisioning_model" : "SPOT",
@@ -103,7 +119,7 @@ locals {
     },
     "EC2-1" : {
       "provisioning_model" : "EC2",
-      "instance_type" : ["r5d.12xlarge", "r5d.16xlarge", "r5d.24xlarge", "r5dn.12xlarge", "r5dn.16xlarge", "r5dn.24xlarge"],
+      "instance_type" : ["r5d.12xlarge", "r5d.16xlarge", "r5d.24xlarge", "r5dn.12xlarge", "r5dn.16xlarge", "r5dn.24xlarge", "r6id.16xlarge", "r6id.24xlarge"],
     },
   }
 }
